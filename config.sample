@@ -11,6 +11,10 @@ SERVER="user@host"
 # empty for the default, which the watch window shows as its refresh rate.
 REFRESH_SECONDS=""
 
+# How often listen-ports reads its probe file on the server again, in
+# seconds. Empty for the default, 5.
+PORTS_REFRESH_SECONDS=""
+
 # Which tmux sessions to show, by their tmux names, separated by spaces.
 # Empty shows every tmux session the server keeps running — on a server
 # shared with others, name yours here and see only those.

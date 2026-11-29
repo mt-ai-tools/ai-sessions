@@ -10,6 +10,10 @@ CONFIG_SAMPLE="$(dirname "${BASH_SOURCE[0]}")/../config.sample"
 # fast enough that a session started elsewhere is not long in appearing.
 DEFAULT_REFRESH_SECONDS=30
 
+# How often listen-ports reads its probe again, unless the config says
+# otherwise. Short, since a session that asked for a port is waiting on it.
+DEFAULT_PORTS_REFRESH_SECONDS=5
+
 # Loads the config into the caller's shell. Missing or incomplete, it says
 # where the sample is and fails: a tool that guessed a server would connect
 # somewhere you did not choose. Keys the config leaves out are empty, so a
@@ -30,4 +34,5 @@ load_config() {
   TAILSCALE_NODE="${TAILSCALE_NODE:-}"
   NUMBER_SESSIONS="${NUMBER_SESSIONS:-}"
   AUTO_RESTORE="${AUTO_RESTORE:-false}"
+  PORTS_REFRESH_SECONDS="${PORTS_REFRESH_SECONDS:-$DEFAULT_PORTS_REFRESH_SECONDS}"
 }

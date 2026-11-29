@@ -139,6 +139,23 @@ share a window, so what is forwarded is exactly the port windows you see,
 and closing a session touches no port. A lost link is mended the way a
 session's is, and the port comes back with it.
 
+`scripts/listen-ports` lets a session pick the ports. It asks for a
+folder on the server, the way add-claude does, and leaves a probe there,
+`ais-forward-ports.probe`. Its header tells whoever reads it to write port
+numbers in it, one per line or several separated by spaces or commas,
+with anything after a `#` taken as a note. For as long as the
+listen-ports window is open, the file is read every few seconds (5, or
+the config's `PORTS_REFRESH_SECONDS`): each port written in it opens here
+as localhost at the same number, and a port taken out is let go. So a
+session that wants three ports is told to write them in the probe, and
+they arrive here without another window. `ais-forward-ports.status` beside
+the probe says what became of each port: forwarded, taken on this
+machine, or not a port. A taken port is tried again on each round. The
+status file is removed when the window closes, so a session can tell
+whether anyone is listening. The probe stays, ports and all, for the next
+time. Every port rides on one link, which is mended after a lost link the
+way a session's is, with the ports brought back on it.
+
 `scripts/receive-files` and `scripts/send-files` carry files between
 the server and the `tunnels` folder beside `sessions`. receive-files asks
 for a folder on the server, the way add-claude asks for one, and brings

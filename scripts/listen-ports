@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# Brings to this machine whatever ports a file on the server asks for, for
+# as long as this window is open. Asks for a folder on the server, the way
+# add-claude asks for one, and leaves a probe there: ais-forward-ports.probe,
+# whose header tells whoever reads it — a Claude in a session there, or
+# you — to write port numbers in it. Every few seconds the file is read
+# again: a port written in it is brought here at the same number, as
+# forward-port would, and a port taken out is let go. Beside it,
+# ais-forward-ports.status says what became of each port, and is removed when
+# this window closes, so a session can tell whether anyone is listening.
+#
+# One link carries every port: ports come and go on it without a new
+# login each. A lost link is mended the way a session's is, and the
+# ports come back with it. Close the window and every port is gone; the
+# probe stays, with its ports, for the next time.
+#
+# Usage: listen-ports [folder]
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/.." && pwd)"
+. "$root/helpers/config.sh"
+. "$root/helpers/remote.sh"
+. "$root/helpers/reconnect.sh"
+. "$root/helpers/tunnels.sh"
+
+PROBE_NAME="ais-forward-ports.probe"
+STATUS_NAME="ais-forward-ports.status"
+
+load_config
+dir="${1:-}"
+if [ -z "$dir" ]; then
+  wipe
+  echo "Ports from $SERVER, asked for in a file in a folder there."
+  echo
+  dir="$(ask_remote_folder "folder on the server: ")"
+fi
+
+status=0
+resolved="$(resolve_remote_dir "$dir" </dev/null)" || status=$?
+if [ "$status" -eq "$SSH_LINK_LOST" ]; then
+  echo "ai-sessions: could not reach $SERVER" >&2
+  exit 1
+elif [ "$status" -ne 0 ]; then
+  echo "ai-sessions: no such folder on the server: $dir"
+  read -r -p "create it? (y/n): " answer || answer=""
+  case "$answer" in [yY]|[yY][eE][sS]) ;; *)
+    echo "ai-sessions: nothing listened for" >&2
+    exit 1 ;;
+  esac
+  make_remote_dir "$dir" </dev/null
+  resolved="$(resolve_remote_dir "$dir" </dev/null)"
+fi
+probe="$resolved/$PROBE_NAME"
+status_file="$resolved/$STATUS_NAME"
+qprobe="$(printf %q "$probe")"
+qstatus="$(printf %q "$status_file")"
+
+# The probe's header, written when the folder has no probe yet. A probe
+# already there is left as it is, ports and all.
+probe_header() {
+  cat <<EOF
+# Ports to forward — read by ai-sessions listen-ports on another machine.
+#
+# Write port numbers in this file, one per line, or several on a line
+# separated by spaces or commas. While listen-ports runs on the other
+# machine and points at this folder, each port listed here — a server
+# running on this machine at that port — is forwarded to that machine,
+# where it opens as localhost:<same port>. Take a port out of the file
+# and it is let go. The file is read again every ${PORTS_REFRESH_SECONDS} seconds.
+#
+# Anything after a # is ignored, so a port can carry a note:
+#   3000   # web app
+#
+# $STATUS_NAME beside this file says what became of each port. No
+# $STATUS_NAME means no listener runs now: ports written here wait
+# until one does.
+EOF
+}
+
+# The control socket of the one link the ports ride on. Kept short and
+# in /tmp, since a socket's path has a length limit.
+ctl_dir="$(mktemp -d /tmp/ai-ports.XXXXXX)"
+ctl="$ctl_dir/ctl"
+
+# Runs a command over the link already made, never a new one: a lost link
+# must read as lost, not quietly log in again.
+mux() {
+  ssh -o LogLevel=ERROR -o ControlMaster=no -o ControlPath="$ctl" "$SERVER" "$@"
+}
+mux_alive() {
+  ssh -o LogLevel=ERROR -o ControlPath="$ctl" -O check "$SERVER" 2>/dev/null
+}
+
+# Makes the link and leaves it running behind this window. Returns ssh's
+# own status, so a link that could not be made reads as lost.
+start_link() {
+  rm -f "$ctl"
+  ssh -o LogLevel=ERROR "${SSH_KEEPALIVE[@]}" "${SSH_CONNECT[@]}" ${SSH_REACH[@]+"${SSH_REACH[@]}"} \
+    -o ControlMaster=yes -o ControlPath="$ctl" -o ControlPersist=no -fN "$SERVER" </dev/null
+}
+
+# The ports in the probe's text, one per line in the order first written;
+# what is not a port goes to stderr. Notes after a # are dropped.
+parse_ports() {
+  local line word seen=" " words
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%%#*}"
+    IFS=$' \t\r,' read -r -a words <<<"$line" || true
+    for word in ${words[@]+"${words[@]}"}; do
+      if is_port "$word"; then
+        word=$((10#$word))
+        case "$seen" in *" $word "*) ;; *) seen="$seen$word "; echo "$word" ;; esac
+      else
+        echo "$word" >&2
+      fi
+    done
+  done
+}
+
+# Ports forwarded now, and what is said about each in the status file.
+forwarded=" "
+last_status="never written"
+
+has() { case "$1" in *" $2 "*) return 0 ;; esac; return 1; }
+
+# Lets go of every port and the link with it, and takes the status down so
+# the server's side knows no one listens. Done as the window closes; a
+# link already lost has nothing left to let go.
+stop_link() {
+  if mux_alive; then
+    mux "rm -f -- $qstatus" </dev/null 2>/dev/null || true
+    ssh -o LogLevel=ERROR -o ControlPath="$ctl" -O exit "$SERVER" 2>/dev/null || true
+  fi
+}
+trap 'stop_link; rm -rf "$ctl_dir" "$reconnect_dir"' EXIT
+trap 'exit 130' INT
+trap 'exit 129' HUP
+trap 'exit 143' TERM
+
+# One round: reads the probe, lets go of what is no longer asked for,
+# brings what newly is, and writes the status when it changed. Returns
+# SSH_LINK_LOST when the link is gone.
+round() {
+  local text s=0 wanted bad port lines="" now
+  mux_alive || return "$SSH_LINK_LOST"
+  text="$(mux "cat -- $qprobe 2>/dev/null || exit 3" </dev/null)" || s=$?
+  if [ "$s" -eq 3 ]; then
+    # Removed since: written again, empty, so there is somewhere to write.
+    probe_header | mux "cat > $qprobe" || { mux_alive || return "$SSH_LINK_LOST"; }
+    echo "$(date +%H:%M:%S) $PROBE_NAME was gone — written again"
+    text=""
+  elif [ "$s" -ne 0 ]; then
+    mux_alive || return "$SSH_LINK_LOST"
+    return 0
+  fi
+  bad="$(parse_ports <<<"$text" 2>&1 >/dev/null | tr '\n' ' ')"
+  wanted=" $(parse_ports <<<"$text" 2>/dev/null | tr '\n' ' ')"
+
+  for port in $forwarded; do
+    has "$wanted" "$port" && continue
+    ssh -o LogLevel=ERROR -o ControlPath="$ctl" -O cancel -L "$port:localhost:$port" "$SERVER" 2>/dev/null || true
+    forwarded="${forwarded/ $port / }"
+    echo "$(date +%H:%M:%S) - $port let go"
+  done
+
+  for port in $wanted; do
+    if has "$forwarded" "$port"; then
+      lines="$lines$port forwarded — localhost:$port on the listening machine"$'\n'
+    elif port_in_use "$port"; then
+      lines="$lines$port not forwarded — port $port is taken on the listening machine; tried again each round"$'\n'
+    elif ssh -o LogLevel=ERROR -o ControlPath="$ctl" -O forward -L "$port:localhost:$port" "$SERVER" >/dev/null 2>&1; then
+      forwarded="$forwarded$port "
+      echo "$(date +%H:%M:%S) + $port on the server is localhost:$port here"
+      lines="$lines$port forwarded — localhost:$port on the listening machine"$'\n'
+    else
+      mux_alive || return "$SSH_LINK_LOST"
+      lines="$lines$port not forwarded — the listening machine could not open it; tried again each round"$'\n'
+    fi
+  done
+  for port in $bad; do
+    lines="$lines$port is not a port — ignored"$'\n'
+  done
+
+  if [ "$lines" != "$last_status" ]; then
+    # Said here too, for what did not come through: a taken port is the
+    # one thing you would want to know at this end.
+    if [ -n "$lines" ]; then
+      grep -v ' forwarded — ' <<<"$lines" | sed '/^$/d; s/^/'"$(date +%H:%M:%S)"' ! /' || true
+    fi
+    now="$(date '+%Y-%m-%d %H:%M')"
+    { echo "# listen-ports is running and reads $PROBE_NAME every ${PORTS_REFRESH_SECONDS}s (since $since)."
+      echo "# Last changed $now. This file is removed when the listener stops."
+      [ -n "$lines" ] && printf '%s' "$lines" || echo "no ports asked for"
+    } | mux "cat > $qstatus" || { mux_alive || return "$SSH_LINK_LOST"; }
+    last_status="$lines"
+  fi
+}
+
+printf '\033]0;%s\007' "ports from $probe on $SERVER"
+since="$(date '+%Y-%m-%d %H:%M')"
+echo "listening to $probe on $SERVER, every ${PORTS_REFRESH_SECONDS}s — close this window to let every port go"
+echo "tell a session there: write the ports you want forwarded in $probe"
+
+while true; do
+  status=0
+  reconnect_reach start_link || status=$?
+  if [ "$status" -ne 0 ]; then
+    [ "$status" -eq "$SSH_LINK_LOST" ] || exit "$status"
+    reconnect_wait "ports come back with it"
+    continue
+  fi
+  reconnect_back
+  forwarded=" " last_status="never written"
+  # A probe already there is kept as it is, ports and all.
+  probe_header | mux "[ -e $qprobe ] && exit 0; cat > $qprobe" \
+    || { reconnect_wait "ports come back with it"; continue; }
+  while round; do sleep "$PORTS_REFRESH_SECONDS"; done
+  forwarded=" "
+  reconnect_wait "ports come back with it"
+done
