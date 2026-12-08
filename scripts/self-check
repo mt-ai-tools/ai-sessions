@@ -780,6 +780,17 @@ case "$out" in *"away"*"is gone"*) ;; *) fail "a conversation whose folder is go
 [ "$(tail -n 1 "$srv/cmd-bee")" = "s-b" ] || fail "of two conversations under one name the last written must win"
 out="$(PATH="$srv/bin:$PATH" bash "$tool/scripts/restore-sessions" --yes --no-open 2>&1)" || fail "a second restore after a shutdown must succeed (got '$out')"
 case "$out" in *"nothing to restore"*) ;; *) fail "a second restore after a shutdown must start nothing (got '$out')" ;; esac
+case "$out" in *"cannot be told"*) fail "a journal that says when the server went down must not be warned about (got '$out')" ;; esac
+# A journal that cannot say when the server went down is said, with why,
+# rather than left to read as nothing to restore.
+printf '#!/bin/sh\nprintf %s "[{\\"index\\":0,\\"first_entry\\":1,\\"last_entry\\":2}]"\n' '%s' >"$srv/bin/journalctl"
+out="$(PATH="$srv/bin:$PATH" bash "$tool/scripts/restore-sessions" --yes --no-open 2>&1)" || true
+case "$out" in *"after a shutdown, sessions cannot be told: the journal holds no boot before this one"*) ;; *) fail "a journal with no earlier boot must be said (got '$out')" ;; esac
+printf '#!/bin/sh\necho "No journal files were opened due to insufficient permissions." >&2\n' >"$srv/bin/journalctl"
+out="$(PATH="$srv/bin:$PATH" bash "$tool/scripts/restore-sessions" --yes --no-open 2>&1)" || true
+case "$out" in *"cannot read the server's journal"*"adm or systemd-journal"*) ;; *) fail "a journal that cannot be read must be said (got '$out')" ;; esac
+out="$(PATH="$srv/bin:$PATH" FAKE_SRV="$srv" bash -c 'cd "$FAKE_SRV/home" && HOME="$FAKE_SRV/home" python3 - --journal' <"$tool/helpers/restore-plan.py")"
+case "$out" in *"cannot read the server's journal"*) ;; *) fail "the planner must answer run-check's question about the journal (got '$out')" ;; esac
 unset FAKE_SRV
 ok "restore"
 

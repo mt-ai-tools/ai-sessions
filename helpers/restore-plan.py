@@ -5,6 +5,8 @@
 #
 #   restore <started ms> <tmux name> <folder> <session id>
 #   skip    <started ms> <tmux name> <why>
+#   note    <why a shutdown cannot be told>, first, when the journal cannot
+#           say when the server last went down
 #
 # Claude writes ~/.claude/sessions/<pid>.json as it starts and removes it
 # when it ends cleanly, so the ones a crash leaves behind are the Claudes
@@ -119,15 +121,26 @@ def has_transcript(session_id):
 
 def previous_boot_end():
     """When the boot before this one ended, in seconds since the epoch, as
-    the journal says; None when it cannot be asked or does not know."""
+    the journal says, and None; or None and why the journal cannot say."""
     try:
-        out = subprocess.run(["journalctl", "--list-boots", "-o", "json", "-n", "2"],
-                             capture_output=True, text=True).stdout
-        boots = json.loads(out)
-        before = [b for b in boots if b.get("index") == -1]
-        return before[0]["last_entry"] / 1e6 if before else None
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+        done = subprocess.run(["journalctl", "--list-boots", "-o", "json", "-n", "2"],
+                              capture_output=True, text=True)
+    except OSError:
+        return None, "the server has no systemd journal to say when it last went down"
+    try:
+        boots = json.loads(done.stdout)
+    except ValueError:
+        boots = None
+    if not isinstance(boots, list) or not boots:
+        return None, ("%s cannot read the server's journal, which says when it last went down"
+                      " — add it to the adm or systemd-journal group" % os.environ.get("USER", "this user"))
+    before = [b for b in boots if isinstance(b, dict) and b.get("index") == -1 and b.get("last_entry")]
+    if not before:
+        why = ("the journal holds no boot before this one: it is not kept across restarts"
+               " — create /var/log/journal to keep it" if not os.path.isdir("/var/log/journal")
+               else "the journal holds no boot before this one: the server has not restarted since it began keeping it")
+        return None, why
+    return before[0]["last_entry"] / 1e6, None
 
 
 def written_down():
@@ -148,7 +161,7 @@ def running_at_shutdown(now_boot):
     """The written-down conversations whose transcripts were last written
     as the boot before this one ended: (created, name, folder, session
     id, why-not or None), newest first, one per name."""
-    end = previous_boot_end()
+    end, _ = previous_boot_end()
     if end is None:
         return []
     found = []
@@ -168,6 +181,12 @@ def running_at_shutdown(now_boot):
 
 
 def main():
+    # Asked only whether the journal can say when the server last went
+    # down, as run-check does: the answer, or why not, and nothing else.
+    if sys.argv[1:] == ["--journal"]:
+        _, why = previous_boot_end()
+        print(why or "ok")
+        return 0
     records = []
     for path in glob.glob(os.path.join(RECORDS, "*.json")):
         try:
@@ -239,6 +258,9 @@ def main():
         else:
             lines.append((ms, "restore\t%d\t%s\t%s\t%s" % (ms, name, folder, sid)))
 
+    _, why = previous_boot_end()
+    if why:
+        print("note\t%s" % why)
     for _, line in sorted(lines):
         print(line)
 

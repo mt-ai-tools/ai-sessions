@@ -25,6 +25,10 @@ Any machine you can reach over SSH, wherever it is hosted. It needs:
   lives inside tmux; that is what lets it outlive your connection.
 - Claude Code, installed for the login user and signed in.
 - python3, for `restore-sessions` only; most distributions ship it.
+- For a restore after a shutdown, not only a crash: a systemd journal kept
+  across restarts (`/var/log/journal`, Ubuntu's default) that the login
+  user can read (a member of `adm` or `systemd-journal`, as Ubuntu's first
+  user is). `run-check` says whether the server has it.
 - An address that does not change. Which one depends on where you work
   from — the next section.
 
@@ -237,7 +241,9 @@ record away when it ends cleanly. For that, each Claude session's hooks
 write its conversation down under its tmux session, in
 `~/.ai-sessions/sessions/` on the server, and the restore brings back
 those whose transcripts were last written as the boot before ended, as
-the server's journal says — the Claudes that shutdown stopped. Only
+the server's journal says — the Claudes that shutdown stopped. Where the
+journal cannot say that, the restore says why, rather than finding
+nothing. Only
 sessions started or restored since this was added are written down; one
 older than that is written down on its next prompt.
 

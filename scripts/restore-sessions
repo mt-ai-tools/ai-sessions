@@ -64,9 +64,17 @@ fi
 
 restores="$(printf '%s\n' "$plan" | grep "^restore$tab" || true)"
 skips="$(printf '%s\n' "$plan" | grep "^skip$tab" || true)"
+notes="$(printf '%s\n' "$plan" | grep "^note$tab" | cut -f2- || true)"
 
 started_at() { date -r "$(($1 / 1000))" '+%m-%d %H:%M' 2>/dev/null || date -d "@$(($1 / 1000))" '+%m-%d %H:%M'; }
 
+# Said whatever else is found: after a shutdown, it is why nothing is.
+if [ -n "$notes" ]; then
+  while IFS= read -r why; do
+    echo "after a shutdown, sessions cannot be told: $why"
+  done <<<"$notes"
+  echo
+fi
 if [ -n "$skips" ]; then
   echo "left as they are:"
   while IFS="$tab" read -r _ ms name why; do

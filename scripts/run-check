@@ -92,6 +92,20 @@ else
   fail "claude is not on the server, or not on the login user's PATH"
 fi
 
+# The restore runs on the server's python3, and after a shutdown it needs
+# the journal to say when the server went down. Without either the tool
+# still works; restoring does not, or only after a crash.
+if ! remote_run 'command -v python3' >/dev/null 2>&1; then
+  note "python3 is not on the server — restore-sessions needs it"
+else
+  journal="$(remote_run "python3 - --journal" <"$root/helpers/restore-plan.py" 2>/dev/null || true)"
+  case "$journal" in
+    ok) ok "the server's journal says when it last went down, so a restore works after a shutdown too" ;;
+    '') note "could not ask the server's journal when it last went down" ;;
+    *) note "$journal — restore-sessions then works after a crash, not after a shutdown" ;;
+  esac
+fi
+
 if [ "$failed" -eq 0 ]; then
   echo "ready"
 else
