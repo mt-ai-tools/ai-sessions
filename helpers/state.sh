@@ -205,11 +205,12 @@ exit 0'
 # Claude ending: the word is taken away, the watch with it.
 END="$HOOK_START"'; tmux set-option -u -t "$P" '"$STATE_OPTION"' \; set-option -u -t "$P" '"$BACKGROUND_OPTION"' \; set-option -u -t "$P" '"$SHELLS_OPTION"' >/dev/null 2>&1; exit 0'
 
-# A string as JSON has it, newlines included.
+# A string as JSON has it, newlines and tabs included.
 json_string() {
   local s="${1//\\/\\\\}"
   s="${s//\"/\\\"}"
   s="${s//$'\n'/\\n}"
+  s="${s//$'\t'/\\t}"
   printf '"%s"' "$s"
 }
 

@@ -409,7 +409,7 @@ hook_command() {
   local c="${settings#*\"$1\":\[\{}"
   c="${c#*\"command\":\"}"
   c="${c%%\"\}\]\}\]*}"
-  c="${c//\\\\/$'\001'}"; c="${c//\\n/$'\n'}"; c="${c//\\\"/\"}"
+  c="${c//\\\\/$'\001'}"; c="${c//\\n/$'\n'}"; c="${c//\\t/$'\t'}"; c="${c//\\\"/\"}"
   printf '%s' "${c//$'\001'/\\}"
 }
 mkdir -p "$tmp/statebin" "$tmp/opts"
@@ -531,6 +531,10 @@ busy; run_hook UserPromptSubmit '{}' >/dev/null; w="$(opt @claude_watch)"; run_h
 end_watch
 kill -0 "$w" 2>/dev/null && fail "the watch must end once the session is no longer working"
 [ "$(run_hook SessionEnd '{}')" = "unset" ] || fail "claude ending must take the word away"
+# Claude refuses settings that are not JSON, and then starts no session.
+if command -v python3 >/dev/null; then
+  printf '%s' "$settings" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null || fail "the hooks must be handed to Claude as valid JSON"
+fi
 [ "$(run_hook SessionStart '{"session_id":"s-res","source":"resume"}')" = "done" ] || fail "a conversation resumed must read as done"
 [ -z "$(run_hook SessionStart '{"session_id":"s-new","source":"startup"}')" ] || fail "only a resumed conversation may start as done"
 # Each conversation is written down under its tmux session, as it starts
