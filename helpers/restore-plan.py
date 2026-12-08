@@ -21,6 +21,16 @@
 #   - tmux already runs a session under that name;
 #   - its folder is gone, or Claude kept no transcript of it to resume.
 #
+# Claude takes its record away whenever it ends cleanly, and a shutdown —
+# not a crash or a power cut — ends every Claude cleanly: then there are
+# no records to read. For that, the hooks write each conversation down
+# under its tmux session, in ~/.ai-sessions/sessions/<session id>, and
+# never take it away; the ones that were running are the ones whose
+# transcripts were last written as the boot before this one came to its
+# end, since a Claude told to end writes its transcript a last time. The
+# journal says when that was. A conversation already brought back by a
+# record, or under a name a record holds, is not brought back again.
+#
 # Nothing here starts anything. Only the standard library: the server
 # needs python3 and nothing more.
 import glob
@@ -32,6 +42,13 @@ import sys
 HOME = os.path.expanduser("~")
 RECORDS = os.path.join(HOME, ".claude", "sessions")
 PROJECTS = os.path.join(HOME, ".claude", "projects")
+NAMES = os.path.join(HOME, ".ai-sessions", "sessions")
+
+# A transcript last written this many seconds or less before the boot
+# before this one ended was running as it ended. A shutdown gives the
+# Claudes their warning a minute or so before the journal stops, and
+# stopping everything else can take minutes more.
+SHUTDOWN_SECONDS = 300
 
 # Two boot times, each worked out to the second from a process's start,
 # that lie this close are the same boot.
@@ -91,8 +108,63 @@ def tmux_sessions():
     return set(out.splitlines())
 
 
+def transcript(session_id):
+    found = glob.glob(os.path.join(PROJECTS, "*", session_id + ".jsonl"))
+    return found[0] if found else None
+
+
 def has_transcript(session_id):
-    return bool(glob.glob(os.path.join(PROJECTS, "*", session_id + ".jsonl")))
+    return transcript(session_id) is not None
+
+
+def previous_boot_end():
+    """When the boot before this one ended, in seconds since the epoch, as
+    the journal says; None when it cannot be asked or does not know."""
+    try:
+        out = subprocess.run(["journalctl", "--list-boots", "-o", "json", "-n", "2"],
+                             capture_output=True, text=True).stdout
+        boots = json.loads(out)
+        before = [b for b in boots if b.get("index") == -1]
+        return before[0]["last_entry"] / 1e6 if before else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def written_down():
+    """The conversations the hooks wrote down: (session id, tmux created
+    seconds, folder, name)."""
+    found = []
+    for path in glob.glob(os.path.join(NAMES, "*")):
+        try:
+            with open(path) as f:
+                created, folder, name = f.readline().rstrip("\n").split("\t", 2)
+            found.append((os.path.basename(path), int(created), folder, name))
+        except (OSError, ValueError):
+            continue
+    return found
+
+
+def running_at_shutdown(now_boot):
+    """The written-down conversations whose transcripts were last written
+    as the boot before this one ended: (created, name, folder, session
+    id, why-not or None), newest first, one per name."""
+    end = previous_boot_end()
+    if end is None:
+        return []
+    found = []
+    for sid, created, folder, name in written_down():
+        t = transcript(sid)
+        try:
+            when = os.path.getmtime(t) if t else None
+        except OSError:
+            when = None
+        if when is None or not (end - SHUTDOWN_SECONDS <= when <= end):
+            continue
+        if now_boot is not None and when >= now_boot:
+            continue
+        found.append((when, created, name, folder, sid))
+    found.sort(reverse=True)
+    return [(created, name, folder, sid) for _, created, name, folder, sid in found]
 
 
 def main():
@@ -149,6 +221,24 @@ def main():
             lines.append((r["startedAt"], "skip\t%d\t%s\t%s" % (r["startedAt"], name or "-", why)))
         else:
             lines.append((r["startedAt"], "restore\t%d\t%s\t%s\t%s" % (r["startedAt"], name, cwd, sid)))
+
+    # After a shutdown: what the hooks wrote down, for what no record says.
+    for created, name, folder, sid in running_at_shutdown(now_boot):
+        ms = created * 1000
+        why = None
+        if name in names_taken or sid in ids_taken:
+            continue
+        elif name in running:
+            why = "tmux already runs a session by that name"
+        elif not os.path.isdir(folder):
+            why = "its folder %s is gone" % folder
+        names_taken.add(name)
+        ids_taken.add(sid)
+        if why:
+            lines.append((ms, "skip\t%d\t%s\t%s" % (ms, name, why)))
+        else:
+            lines.append((ms, "restore\t%d\t%s\t%s\t%s" % (ms, name, folder, sid)))
+
     for _, line in sorted(lines):
         print(line)
 

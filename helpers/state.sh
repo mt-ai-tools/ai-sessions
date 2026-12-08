@@ -166,9 +166,41 @@ exit 0'
 # A permission asked, or a dialog put up: waiting on you.
 WAIT="$HOOK_START"'; s=waiting; '"$SET_STATE"'; exit 0'
 
-# A conversation resumed is done until you write: its last turn ended
-# before it was resumed.
-RESUMED="$HOOK_START"'; tmux set-option -u -t "$P" '"$BACKGROUND_OPTION"' \; set-option -u -t "$P" '"$SHELLS_OPTION"' >/dev/null 2>&1; s=done; '"$SET_STATE"'; exit 0'
+# Where each conversation's tmux session is written down, on the server:
+# one file per Claude session id, holding when the tmux session was made,
+# the folder it was started in, and its name. Claude's own records of what
+# it runs, which restore-sessions reads first, are taken away when Claude
+# ends cleanly — and a shutdown ends it cleanly — so after one, these are
+# all that still tie a conversation to its session. They are never taken
+# away: which of them were running when the server went down is for the
+# restore to tell, from when their transcripts were last written.
+NAMES_DIR_EXPR='$HOME/.ai-sessions/sessions'
+
+# Writes the conversation in $i down under its session. Done as a
+# conversation starts — a new one, resumed, cleared into a new id — and as
+# each prompt is sent, so a session renamed is soon written down again.
+# The folder is the one tmux started the session in, not Claude's own,
+# which may have moved: Claude resumes a conversation only from where it
+# began.
+NOTE_NAME='id="$(printf %s "$i" | sed -n '"'"'s/.*"session_id": *"\([^"/]*\)".*/\1/p'"'"')"
+if [ -n "$id" ]; then n="$(tmux display-message -p -t "$P" "#{session_created}	#{session_path}	#{session_name}" 2>/dev/null)"
+  d="'"$NAMES_DIR_EXPR"'"
+  [ -n "$n" ] && mkdir -p "$d" 2>/dev/null && printf "%s\n" "$n" >"$d/.$id.$$" 2>/dev/null && mv -f "$d/.$id.$$" "$d/$id" 2>/dev/null
+fi'
+
+# A prompt sent: work, and the conversation written down.
+PROMPT="$HOOK_START"'; '"$READ_INPUT"'
+'"$NOTE_NAME"'
+'"$WORK_BODY"
+
+# A conversation starting is written down; one resumed is done until you
+# write, since its last turn ended before it was resumed.
+STARTED="$HOOK_START"'; '"$READ_INPUT"'
+'"$NOTE_NAME"'
+if printf %s "$i" | grep -Eq '"'"'"source": *"resume"'"'"'; then
+  tmux set-option -u -t "$P" '"$BACKGROUND_OPTION"' \; set-option -u -t "$P" '"$SHELLS_OPTION"' >/dev/null 2>&1; s=done; '"$SET_STATE"'
+fi
+exit 0'
 
 # Claude ending: the word is taken away, the watch with it.
 END="$HOOK_START"'; tmux set-option -u -t "$P" '"$STATE_OPTION"' \; set-option -u -t "$P" '"$BACKGROUND_OPTION"' \; set-option -u -t "$P" '"$SHELLS_OPTION"' >/dev/null 2>&1; exit 0'
@@ -193,12 +225,12 @@ hook_entry() {
 # stays done.
 claude_state_settings() {
   printf '{"hooks":{%s,%s,%s,%s,%s,%s,%s,%s}}' \
-    "$(hook_entry UserPromptSubmit "$WORK")" \
+    "$(hook_entry UserPromptSubmit "$PROMPT")" \
     "$(hook_entry PreToolUse "$TOOL")" \
     "$(hook_entry PostToolUse "$WORK")" \
     "$(hook_entry Notification "$WAIT" 'permission_prompt|elicitation_dialog')" \
     "$(hook_entry Stop "$STOP")" \
     "$(hook_entry SubagentStop "$AGENT_STOP")" \
-    "$(hook_entry SessionStart "$RESUMED" resume)" \
+    "$(hook_entry SessionStart "$STARTED")" \
     "$(hook_entry SessionEnd "$END")"
 }

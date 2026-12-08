@@ -420,7 +420,7 @@ cat >"$tmp/statebin/tmux" <<'EOR'
 #!/bin/sh
 case "$1" in
   show-options) for name; do :; done; cat "$FAKE_OPTS/$name" 2>/dev/null; exit 0 ;;
-  display-message) case "$*" in *pane_pid*) cat "$FAKE_PANE_PID" 2>/dev/null ;; *) cat "$FAKE_ACTIVITY" 2>/dev/null ;; esac; exit 0 ;;
+  display-message) case "$*" in *pane_pid*) cat "$FAKE_PANE_PID" 2>/dev/null ;; *session_created*) printf '1790000000\t/home/me/w\tmy session\n' ;; *) cat "$FAKE_ACTIVITY" 2>/dev/null ;; esac; exit 0 ;;
 esac
 while [ "$#" -gt 0 ]; do
   [ "$1" = set-option ] || { shift; continue; }
@@ -438,7 +438,7 @@ still() { echo $(( $(date +%s) - 60 )) >"$FAKE_ACTIVITY"; }
 # Runs a hook and gives the words it stored, one per line.
 run_hook() {
   rm -f "$FAKE_STATE_LOG"
-  out="$(printf '%s' "$2" | TMUX_PANE=%9 PATH="$tmp/statebin:$PATH" sh -c "$(hook_command "$1")" 2>&1)" || fail "the $1 hook must succeed (got '$out')"
+  out="$(printf '%s' "$2" | HOME="$tmp/hookhome" TMUX_PANE=%9 PATH="$tmp/statebin:$PATH" sh -c "$(hook_command "$1")" 2>&1)" || fail "the $1 hook must succeed (got '$out')"
   [ -z "$out" ] || fail "the $1 hook must print nothing (got '$out')"
   cat "$FAKE_STATE_LOG" 2>/dev/null
 }
@@ -450,7 +450,7 @@ busy
 mkfifo "$tmp/hook.fifo"
 cat "$tmp/hook.fifo" >/dev/null &
 reader=$!
-printf '{}' | TMUX_PANE=%9 PATH="$tmp/statebin:$PATH" sh -c "$(hook_command UserPromptSubmit)" >"$tmp/hook.fifo" 2>&1
+printf '{}' | HOME="$tmp/hookhome" TMUX_PANE=%9 PATH="$tmp/statebin:$PATH" sh -c "$(hook_command UserPromptSubmit)" >"$tmp/hook.fifo" 2>&1
 sleep 1
 held=""; kill -0 "$reader" 2>/dev/null && { held=yes; kill "$reader"; }
 end_watch
@@ -531,10 +531,16 @@ busy; run_hook UserPromptSubmit '{}' >/dev/null; w="$(opt @claude_watch)"; run_h
 end_watch
 kill -0 "$w" 2>/dev/null && fail "the watch must end once the session is no longer working"
 [ "$(run_hook SessionEnd '{}')" = "unset" ] || fail "claude ending must take the word away"
-[ "$(run_hook SessionStart '{}')" = "done" ] || fail "a conversation resumed must read as done"
-case "$settings" in *'"SessionStart":[{"matcher":"resume"'*) ;; *) fail "only a resumed conversation may start as done (got '$settings')" ;; esac
+[ "$(run_hook SessionStart '{"session_id":"s-res","source":"resume"}')" = "done" ] || fail "a conversation resumed must read as done"
+[ -z "$(run_hook SessionStart '{"session_id":"s-new","source":"startup"}')" ] || fail "only a resumed conversation may start as done"
+# Each conversation is written down under its tmux session, as it starts
+# and as each prompt is sent, for a restore after a clean shutdown.
+[ "$(cat "$tmp/hookhome/.ai-sessions/sessions/s-new" 2>/dev/null)" = "1790000000$(printf '\t')/home/me/w$(printf '\t')my session" ] || fail "a conversation starting must be written down under its session (got '$(cat "$tmp/hookhome/.ai-sessions/sessions/s-new" 2>/dev/null)')"
+rm -rf "$tmp/hookhome"; busy; run_hook UserPromptSubmit '{"session_id":"s-cleared","cwd":"/elsewhere"}' >/dev/null; end_watch
+[ -f "$tmp/hookhome/.ai-sessions/sessions/s-cleared" ] || fail "a prompt must write its conversation down"
+[ -z "$(ls -A "$tmp/hookhome/.ai-sessions/sessions" | grep -v '^s-cleared$')" ] || fail "writing a conversation down must leave nothing else behind"
 rm -f "$FAKE_STATE_LOG"
-out="$(env -u TMUX_PANE PATH="$tmp/statebin:$PATH" sh -c "$(hook_command Stop)" </dev/null 2>&1)" || fail "a hook outside tmux must still succeed"
+out="$(env -u TMUX_PANE HOME="$tmp/hookhome" PATH="$tmp/statebin:$PATH" sh -c "$(hook_command Stop)" </dev/null 2>&1)" || fail "a hook outside tmux must still succeed"
 [ -z "$out" ] && [ ! -e "$FAKE_STATE_LOG" ] || fail "a hook outside tmux must neither print nor call tmux (got '$out')"
 grep -q -- '^exec bash "$SESSIONS_DIR/' "$tool/helpers/new-session.sh" || fail "add must run the session file through bash, not as a program macOS checks first"
 # A shell session goes the same way, with tmux handed no command, so it
@@ -738,6 +744,38 @@ grep -q '"hooks"' "$srv/cmd-one" || fail "a restored session must be handed the 
 [ -x "$tool/sessions/002 one" ] && [ -x "$tool/sessions/003 it's two" ] || fail "restore must number the folder again (got '$(ls "$tool/sessions")')"
 out="$(PATH="$srv/bin:$PATH" bash "$tool/scripts/restore-sessions" --yes --no-open 2>&1)" || fail "a second restore must succeed (got '$out')"
 case "$out" in *"nothing to restore"*) ;; *) fail "a second restore must find nothing to do (got '$out')" ;; esac
+# A shutdown leaves no records: Claude ends cleanly and takes them away.
+# Then what the hooks wrote down brings back the conversations whose
+# transcripts were last written as the boot before ended, and no other.
+rm -f "$srv/home/.claude/sessions/"*.json "$srv/home/.claude/projects/-w/"*.jsonl
+printf 'running\t%s\tclaude\t0\t1\n' "$w" >"$srv/tmux-sessions"
+now="$(date +%s)" end=$(( $(date +%s) - 3600 ))
+cat >"$srv/bin/journalctl" <<EOR
+#!/bin/sh
+printf '[{"index":-1,"first_entry":1,"last_entry":%s000000},{"index":0,"first_entry":%s000000,"last_entry":%s000000}]' $end $now $now
+EOR
+chmod +x "$srv/bin/journalctl"
+stamp() { date -r "$1" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$1" +%Y%m%d%H%M.%S; }
+named() { # session-id created name folder transcript-written-seconds
+  mkdir -p "$srv/home/.ai-sessions/sessions"
+  printf '%s\t%s\t%s\n' "$2" "$4" "$3" >"$srv/home/.ai-sessions/sessions/$1"
+  touch -t "$(stamp "$5")" "$srv/home/.claude/projects/-w/$1.jsonl"
+}
+named s-b 200 "bee" "$w" $((end - 20))
+named s-a 100 "ay" "$w" $((end - 21))
+named s-quit 50 "quit" "$w" $((end - 7200))
+named s-run 60 "running" "$w" $((end - 5))
+named s-old 70 "bee" "$w" $((end - 30))
+named s-away 80 "away" "$srv/home/gone" $((end - 10))
+rm -f "$tool/sessions/"*
+out="$(PATH="$srv/bin:$PATH" bash "$tool/scripts/restore-sessions" --yes --no-open 2>&1)" || fail "a restore after a shutdown must succeed (got '$out')"
+case "$out" in *"done: 2 of 2"*) ;; *) fail "a restore after a shutdown must bring back the conversations running as it came (got '$out')" ;; esac
+case "$out" in *quit*) fail "a conversation ended long before the shutdown must not come back (got '$out')" ;; esac
+case "$out" in *"away"*"is gone"*) ;; *) fail "a conversation whose folder is gone must be left (got '$out')" ;; esac
+[ "$(cut -f1 "$srv/tmux-sessions" | tr '\n' '|')" = "running|ay|bee|" ] || fail "a restore after a shutdown must start the sessions oldest first (got '$(cut -f1 "$srv/tmux-sessions")')"
+[ "$(tail -n 1 "$srv/cmd-bee")" = "s-b" ] || fail "of two conversations under one name the last written must win"
+out="$(PATH="$srv/bin:$PATH" bash "$tool/scripts/restore-sessions" --yes --no-open 2>&1)" || fail "a second restore after a shutdown must succeed (got '$out')"
+case "$out" in *"nothing to restore"*) ;; *) fail "a second restore after a shutdown must start nothing (got '$out')" ;; esac
 unset FAKE_SRV
 ok "restore"
 

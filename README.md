@@ -231,6 +231,16 @@ restart does not close when it finds its session gone, but waits, and
 attaches again by itself once the session is back, its scrollback intact. `--yes` skips the
 question, `--no-open` the windows.
 
+A shutdown — `shutdown`, `reboot`, rather than a crash or a power cut —
+leaves no records: it ends every Claude cleanly, and Claude takes its
+record away when it ends cleanly. For that, each Claude session's hooks
+write its conversation down under its tmux session, in
+`~/.ai-sessions/sessions/` on the server, and the restore brings back
+those whose transcripts were last written as the boot before ended, as
+the server's journal says — the Claudes that shutdown stopped. Only
+sessions started or restored since this was added are written down; one
+older than that is written down on its next prompt.
+
 Run it again and it starts only what is still missing; a server that
 froze rather than rebooted keeps its sessions, and it finds nothing to do.
 With `AUTO_RESTORE="true"` in the config, `watch-sessions` does this by
