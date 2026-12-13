@@ -201,7 +201,7 @@ PROMPT="$HOOK_START"'; '"$READ_INPUT"'
 # Takes away the records of conversations that can no longer matter, as
 # each conversation starts: its tmux session no longer runs, and neither
 # the record nor the conversation's transcript has been written for $1
-# days, the config's CONVERSATIONS_KEEP_DAYS. A session still running is
+# days, the config's RESTORE_INDEX_KEEP_DAYS. A session still running is
 # never forgotten however quiet, and nor is one whose Claude wrote its
 # transcript as the server went down, so a restore always finds what it
 # needs. The records' old folder goes once it is empty.
@@ -285,7 +285,7 @@ session_files_note() {
 # notice Claude gives after a minute of quiet is left out of the
 # notifications, so a finished turn stays done.
 claude_state_settings() {
-  local started="$STARTED_BODY"$'\n'"$(forget_old "$CONVERSATIONS_KEEP_DAYS")"
+  local started="$STARTED_BODY"$'\n'"$(forget_old "$RESTORE_INDEX_KEEP_DAYS")"
   [ -z "${SESSION_FILES:-}" ] || started+=$'\n'"$(session_files_note "$SESSION_FILES")"
   started+=$'\n''exit 0'
   printf '{"hooks":{%s,%s,%s,%s,%s,%s,%s,%s}}' \

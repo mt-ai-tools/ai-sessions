@@ -49,10 +49,11 @@ AUTO_RESTORE="false"
 # made and nothing is said.
 SESSION_FILES=""
 
-# How many days the server keeps the record of a conversation once its
-# tmux session has ended: the records let restore-sessions bring sessions
-# back after a shutdown, one per Claude conversation, and a new one is made
-# by every new session and every /clear. A record goes only when its tmux
-# session no longer runs and neither it nor the conversation's transcript
-# has been written for this many days. Empty for the default, 30.
-CONVERSATIONS_KEEP_DAYS=""
+# How many days the restore index, ~/.ai-sessions/restore-index on the
+# server, keeps a record once its tmux session has ended. The index is
+# what lets restore-sessions bring sessions back after a shutdown: one
+# record per Claude conversation, and a new one comes with every new
+# session and every /clear. A record goes only when its tmux session no
+# longer runs and neither it nor the conversation's transcript has been
+# written for this many days. Empty for the default, 30.
+RESTORE_INDEX_KEEP_DAYS=""
