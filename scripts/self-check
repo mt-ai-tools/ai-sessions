@@ -420,7 +420,7 @@ cat >"$tmp/statebin/tmux" <<'EOR'
 #!/bin/sh
 case "$1" in
   show-options) for name; do :; done; cat "$FAKE_OPTS/$name" 2>/dev/null; exit 0 ;;
-  display-message) case "$*" in *pane_pid*) cat "$FAKE_PANE_PID" 2>/dev/null ;; *session_created*) printf '1790000000\t/home/me/w\tmy session\n' ;; *) cat "$FAKE_ACTIVITY" 2>/dev/null ;; esac; exit 0 ;;
+  display-message) case "$*" in *pane_pid*) cat "$FAKE_PANE_PID" 2>/dev/null ;; *session_created*) printf '1790000000\t/home/me/w\tmy session\n' ;; *session_name*) printf 'my/session\n' ;; *) cat "$FAKE_ACTIVITY" 2>/dev/null ;; esac; exit 0 ;;
 esac
 while [ "$#" -gt 0 ]; do
   [ "$1" = set-option ] || { shift; continue; }
@@ -546,6 +546,27 @@ rm -rf "$tmp/hookhome"; busy; run_hook UserPromptSubmit '{"session_id":"s-cleare
 rm -f "$FAKE_STATE_LOG"
 out="$(env -u TMUX_PANE HOME="$tmp/hookhome" PATH="$tmp/statebin:$PATH" sh -c "$(hook_command Stop)" </dev/null 2>&1)" || fail "a hook outside tmux must still succeed"
 [ -z "$out" ] && [ ! -e "$FAKE_STATE_LOG" ] || fail "a hook outside tmux must neither print nor call tmux (got '$out')"
+# With SESSION_FILES, the session's start makes its files folder, named
+# after its tmux session, and says so in one line, which Claude takes in;
+# the line covers only the session's own working files. A folder that
+# cannot be made is not named. Without the key, nothing is made or said,
+# as above.
+printf 'SERVER="dev@fake"\nSESSION_FILES="session files"\n' >"$tool/config"
+rm -f "$FAKE_TMUX_LOG"; rm -rf "$tool/sessions" "$tmp/hookhome"
+printf 'notes\n~/notes\n' | PATH="$tmp/fakebin:$PATH" bash "$tool/scripts/add-claude" >/dev/null 2>&1 || fail "add must start a session with SESSION_FILES set"
+start="$(grep -- "tmux new-session" "$FAKE_TMUX_LOG" | tail -1)"
+eval "set -- $start"; plain_settings="$settings"; settings="${*: -1}"
+if command -v python3 >/dev/null; then
+  printf '%s' "$settings" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null || fail "the hooks with a files folder must be valid JSON"
+fi
+said="$(printf '{"session_id":"s-f","source":"startup"}' | HOME="$tmp/hookhome" TMUX_PANE=%9 PATH="$tmp/statebin:$PATH" sh -c "$(hook_command SessionStart)" 2>&1)" || fail "the start hook with a files folder must succeed"
+[ -d "$tmp/hookhome/session files/my-session" ] || fail "a session's start must make its files folder under SESSION_FILES, named after its tmux session (got '$(ls -R "$tmp/hookhome" 2>/dev/null)')"
+[ "$said" = "ai-sessions: your own working files, the ones that aren't part of the project you're working in, go in $tmp/hookhome/session files/my-session/ when they must survive a reboot, and in your scratchpad or /tmp when they can be lost." ] || fail "a session's start must name its files folder in one line (got '$said')"
+rm -rf "$tmp/hookhome"; mkdir -p "$tmp/hookhome"; : >"$tmp/hookhome/session files"
+said="$(printf '{}' | HOME="$tmp/hookhome" TMUX_PANE=%9 PATH="$tmp/statebin:$PATH" sh -c "$(hook_command SessionStart)" 2>&1)" || fail "the start hook must succeed when its files folder cannot be made"
+[ -z "$said" ] || fail "a files folder that cannot be made must not be named (got '$said')"
+rm -rf "$tmp/hookhome"; settings="$plain_settings"
+printf 'SERVER="dev@fake"\n' >"$tool/config"
 grep -q -- '^exec bash "$SESSIONS_DIR/' "$tool/helpers/new-session.sh" || fail "add must run the session file through bash, not as a program macOS checks first"
 # A shell session goes the same way, with tmux handed no command, so it
 # starts the user's own shell and no Claude.

@@ -23,13 +23,18 @@ NEW_SESSION_COMMAND='claude --settings "$1"'
 
 # A shell session is handed no command: tmux then starts the user's own
 # shell, as a login shell, so the server's PATH is in effect there too.
+# Claude's settings are made once the config is loaded: they name the
+# session's files folder when it asks for one.
 case "${1:-}" in
-  claude) session_command="bash -lc $(printf %q "$NEW_SESSION_COMMAND") ai-sessions $(printf %q "$(claude_state_settings)")" ;;
-  shell) session_command="" ;;
+  claude|shell) ;;
   *) echo "usage: new-session.sh claude|shell" >&2; exit 1 ;;
 esac
 
 load_config
+case "$1" in
+  claude) session_command="bash -lc $(printf %q "$NEW_SESSION_COMMAND") ai-sessions $(printf %q "$(claude_state_settings)")" ;;
+  shell) session_command="" ;;
+esac
 wipe
 read -r -p "session name: " name
 [ -n "$name" ] || { echo "both are needed" >&2; exit 1; }

@@ -6,9 +6,10 @@
 # the word on the session's tmux options; the title bar and tmux's status
 # line show it, see title.sh. The hooks are handed to Claude as it starts,
 # so the server keeps no settings for them, and they join any hooks of the
-# user's or a project's own rather than replace them. They print nothing
-# and always succeed: Claude reads what a hook prints, and these have
-# nothing to tell it. Sourced, never executed.
+# user's or a project's own rather than replace them. They always
+# succeed, and print nothing — Claude reads what a hook prints — but for
+# one line as a session starts, naming its files folder, when the config
+# asks for one (see session_files_note). Sourced, never executed.
 #
 # When a turn is over, no hook can say. The Stop hooks run as a turn
 # reaches its end, but another Stop hook — the user's or a project's — may
@@ -194,13 +195,14 @@ PROMPT="$HOOK_START"'; '"$READ_INPUT"'
 '"$WORK_BODY"
 
 # A conversation starting is written down; one resumed is done until you
-# write, since its last turn ended before it was resumed.
-STARTED="$HOOK_START"'; '"$READ_INPUT"'
+# write, since its last turn ended before it was resumed. With the
+# config's SESSION_FILES, the session's files folder follows, see
+# session_files_note; the hook ends with exit 0 either way.
+STARTED_BODY="$HOOK_START"'; '"$READ_INPUT"'
 '"$NOTE_NAME"'
 if printf %s "$i" | grep -Eq '"'"'"source": *"resume"'"'"'; then
   tmux set-option -u -t "$P" '"$BACKGROUND_OPTION"' \; set-option -u -t "$P" '"$SHELLS_OPTION"' >/dev/null 2>&1; s=done; '"$SET_STATE"'
-fi
-exit 0'
+fi'
 
 # Claude ending: the word is taken away, the watch with it.
 END="$HOOK_START"'; tmux set-option -u -t "$P" '"$STATE_OPTION"' \; set-option -u -t "$P" '"$BACKGROUND_OPTION"' \; set-option -u -t "$P" '"$SHELLS_OPTION"' >/dev/null 2>&1; exit 0'
@@ -221,10 +223,49 @@ hook_entry() {
   printf '"%s":[{%s"hooks":[{"type":"command","command":%s}]}]' "$1" "$matcher" "$(json_string "$2")"
 }
 
-# The settings Claude is started with. The notice Claude gives after a
-# minute of quiet is left out of the notifications, so a finished turn
-# stays done.
+# A string as sh reads it back, in single quotes.
+sh_quote() {
+  local q="'"
+  printf "'%s'" "${1//$q/$q\\$q$q}"
+}
+
+# Sets f, on the server, to the config's SESSION_FILES as given in $1: an
+# absolute path, or one under the login user's home — ~/..., or relative,
+# as every folder the tool asks for is. A hook runs wherever Claude does,
+# so a relative path is never left to the folder it happens to be in.
+session_files_expr() {
+  printf 'f=%s; case "$f" in /*) ;; "~") f="$HOME";; "~/"*) f="$HOME/${f#"~/"}";; *) f="$HOME/$f";; esac; f="${f%%/}"' "$(sh_quote "$1")"
+}
+
+# The session's files folder: one per tmux session, under the config's
+# SESSION_FILES, made as its Claude starts and named to it in one line,
+# which Claude takes in, as it does whatever a SessionStart hook prints.
+# Said again on every start, resume, clear and compaction, so the line
+# is never lost. Where the folder cannot be made, nothing is said: a
+# session is never pointed at a folder that is not there; run-check says
+# why. Nothing is ever taken away: when a session's files are done with
+# is for the session to say, or for you. The line covers only the
+# session's own working files: what belongs to the project it works in
+# stays in the project.
+SESSION_FILES_SAID_BEFORE="ai-sessions: your own working files, the ones that aren't part of the project you're working in, go in"
+SESSION_FILES_SAID_AFTER="when they must survive a reboot, and in your scratchpad or /tmp when they can be lost."
+session_files_note() {
+  local said
+  said="$(sh_quote "$SESSION_FILES_SAID_BEFORE") \"\$d/\" $(sh_quote "$SESSION_FILES_SAID_AFTER")"
+  session_files_expr "$1"
+  printf '\n%s\n' 'n="$(tmux display-message -p -t "$P" "#{session_name}" 2>/dev/null)"'
+  printf '%s\n' 'if [ -n "$n" ]; then d="$f/$(printf %s "$n" | tr / -)"'
+  printf '%s\n' "  mkdir -p \"\$d\" 2>/dev/null && [ -w \"\$d\" ] && printf \"%s %s %s\\n\" $said"
+  printf '%s' 'fi'
+}
+
+# The settings Claude is started with, after the config is loaded. The
+# notice Claude gives after a minute of quiet is left out of the
+# notifications, so a finished turn stays done.
 claude_state_settings() {
+  local started="$STARTED_BODY"
+  [ -z "${SESSION_FILES:-}" ] || started+=$'\n'"$(session_files_note "$SESSION_FILES")"
+  started+=$'\n''exit 0'
   printf '{"hooks":{%s,%s,%s,%s,%s,%s,%s,%s}}' \
     "$(hook_entry UserPromptSubmit "$PROMPT")" \
     "$(hook_entry PreToolUse "$TOOL")" \
@@ -232,6 +273,6 @@ claude_state_settings() {
     "$(hook_entry Notification "$WAIT" 'permission_prompt|elicitation_dialog')" \
     "$(hook_entry Stop "$STOP")" \
     "$(hook_entry SubagentStop "$AGENT_STOP")" \
-    "$(hook_entry SessionStart "$STARTED")" \
+    "$(hook_entry SessionStart "$started")" \
     "$(hook_entry SessionEnd "$END")"
 }

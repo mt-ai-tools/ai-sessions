@@ -38,3 +38,13 @@ TAILSCALE_NODE=""
 # boot, on the first round the server answers again, so there is no wait
 # to set. Only while a watch runs. Anything but "true" leaves it to you.
 AUTO_RESTORE="false"
+
+# A folder on the server that keeps each session's own working files: the
+# ones that are not part of the project it works in, yet must survive a
+# reboot. Each Claude session started or restored by this tool gets a
+# folder of its own in it, named after its tmux session, and is told so
+# as it starts. Absolute, or relative to the login user's home: say,
+# "/path/on/a/large/disk/session-files". Pick a disk with room to spare,
+# since nothing here is ever deleted for you. Empty means no folder is
+# made and nothing is said.
+SESSION_FILES=""

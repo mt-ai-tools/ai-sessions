@@ -3,7 +3,8 @@
 # the config loads, ssh gets in, tmux and claude are there, and — when the
 # server is reached through Tailscale — it is online, this machine has a
 # route to it, it is on a direct path, and its key is not about to run
-# out. One line per question; ends with a failure status if any answer was
+# out, and the sessions' files folder, when the config names one. One
+# line per question; ends with a failure status if any answer was
 # no. Run it before a trip, or whenever a session file does not attach and
 # you want to know why.
 set -euo pipefail
@@ -12,6 +13,7 @@ root="$(cd "$here/.." && pwd)"
 . "$root/helpers/config.sh"
 . "$root/helpers/remote.sh"
 . "$root/helpers/tailscale.sh"
+. "$root/helpers/state.sh"
 
 # A key that runs out within this many days is worth a warning: enough
 # time to open the admin console before the server goes quiet.
@@ -103,6 +105,23 @@ else
     ok) ok "the server's journal says when it last went down, so a restore works after a shutdown too" ;;
     '') note "could not ask the server's journal when it last went down" ;;
     *) note "$journal — restore-sessions then works after a crash, not after a shutdown" ;;
+  esac
+fi
+
+# The sessions' files folder, when the config asks for one: there and
+# writable, or not there yet with the nearest folder above it writable,
+# so each session's start can make its own. Asked, never made: a check
+# changes nothing on the server.
+if [ -n "$SESSION_FILES" ]; then
+  files="$(remote_run "$(session_files_expr "$SESSION_FILES")"'; p="$f"; while [ ! -e "$p" ]; do p="$(dirname "$p")"; done
+    if [ "$p" = "$f" ]; then if [ -d "$f" ] && [ -w "$f" ]; then echo "ok $f"; else echo "no $f"; fi
+    elif [ -d "$p" ] && [ -w "$p" ]; then echo "new $f"; else echo "cannot $f"; fi' 2>/dev/null || true)"
+  case "$files" in
+    "ok "*) ok "sessions' files folder ${files#ok } is there and writable" ;;
+    "new "*) ok "sessions' files folder ${files#new } is not there yet; the first session started makes it" ;;
+    "no "*) fail "sessions' files folder ${files#no } is not a folder the login user can write in" ;;
+    "cannot "*) fail "sessions' files folder ${files#cannot } cannot be made: the login user cannot write in the folder above it" ;;
+    *) note "could not ask the server about the sessions' files folder" ;;
   esac
 fi
 

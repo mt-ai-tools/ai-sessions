@@ -212,6 +212,23 @@ session started elsewhere shows up on the next round; a Claude started
 outside tmux never does. On a server shared with others, the config can name
 the tmux sessions to show; left empty, every tmux session is shown.
 
+A session also makes files of its own while it works, ones that are not
+part of the project it works in: notes, patches, a half-done run. With
+the config's `SESSION_FILES` naming a folder on the server, every Claude
+session started by add-claude or brought back by restore-sessions gets a
+folder of its own in it, named after its tmux session, and is told as it
+starts: its own working files go there when they must survive a reboot,
+and in its scratchpad or `/tmp` when they can be lost. The project's own
+files stay in the project. Pick a disk with room to spare: nothing in
+that folder is ever deleted for you, since when a session's files are
+done with is for the session, or you, to say. The line is said again
+whenever Claude starts over — resumed, cleared, compacted — so it is
+never forgotten. A folder that cannot be made is not named, and
+run-check says why. A session started by hand, or before the key was
+set, gets no folder until it is started again with add-claude. Renamed,
+a session gets a new folder on its next start, and the old one stays.
+Empty, the key makes no folder and says nothing.
+
 ## After the server restarts
 
 tmux does not outlive a reboot or a power cut: every session is gone, and
