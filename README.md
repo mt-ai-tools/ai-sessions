@@ -256,7 +256,7 @@ A shutdown — `shutdown`, `reboot`, rather than a crash or a power cut —
 leaves no records: it ends every Claude cleanly, and Claude takes its
 record away when it ends cleanly. For that, each Claude session's hooks
 write its conversation down under its tmux session, in
-`~/.ai-sessions/conversations/` on the server, and the restore brings back
+`~/.ai-sessions/restore-index/` on the server, and the restore brings back
 those whose transcripts were last written as the boot before ended, as
 the server's journal says — the Claudes that shutdown stopped. Where the
 journal cannot say that, the restore says why, rather than finding

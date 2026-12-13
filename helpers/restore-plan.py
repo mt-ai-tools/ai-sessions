@@ -26,7 +26,7 @@
 # Claude takes its record away whenever it ends cleanly, and a shutdown —
 # not a crash or a power cut — ends every Claude cleanly: then there are
 # no records to read. For that, the hooks write each conversation down
-# under its tmux session, in ~/.ai-sessions/conversations/<session id>
+# under its tmux session, in ~/.ai-sessions/restore-index/<session id>
 # (once ~/.ai-sessions/sessions, still read), and keep it while it can
 # matter; the ones that were running are the ones whose
 # transcripts were last written as the boot before this one came to its
@@ -45,7 +45,7 @@ import sys
 HOME = os.path.expanduser("~")
 RECORDS = os.path.join(HOME, ".claude", "sessions")
 PROJECTS = os.path.join(HOME, ".claude", "projects")
-NAMES = os.path.join(HOME, ".ai-sessions", "conversations")
+NAMES = os.path.join(HOME, ".ai-sessions", "restore-index")
 # Where the records were kept before; read too, until it is gone.
 OLD_NAMES = os.path.join(HOME, ".ai-sessions", "sessions")
 

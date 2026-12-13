@@ -545,10 +545,10 @@ fi
 [ -z "$(run_hook SessionStart '{"session_id":"s-new","source":"startup"}')" ] || fail "only a resumed conversation may start as done"
 # Each conversation is written down under its tmux session, as it starts
 # and as each prompt is sent, for a restore after a clean shutdown.
-[ "$(cat "$tmp/hookhome/.ai-sessions/conversations/s-new" 2>/dev/null)" = "1790000000$(printf '\t')/home/me/w$(printf '\t')my session" ] || fail "a conversation starting must be written down under its session (got '$(cat "$tmp/hookhome/.ai-sessions/conversations/s-new" 2>/dev/null)')"
+[ "$(cat "$tmp/hookhome/.ai-sessions/restore-index/s-new" 2>/dev/null)" = "1790000000$(printf '\t')/home/me/w$(printf '\t')my session" ] || fail "a conversation starting must be written down under its session (got '$(cat "$tmp/hookhome/.ai-sessions/restore-index/s-new" 2>/dev/null)')"
 rm -rf "$tmp/hookhome"; busy; run_hook UserPromptSubmit '{"session_id":"s-cleared","cwd":"/elsewhere"}' >/dev/null; end_watch
-[ -f "$tmp/hookhome/.ai-sessions/conversations/s-cleared" ] || fail "a prompt must write its conversation down"
-[ -z "$(ls -A "$tmp/hookhome/.ai-sessions/conversations" | grep -v '^s-cleared$')" ] || fail "writing a conversation down must leave nothing else behind"
+[ -f "$tmp/hookhome/.ai-sessions/restore-index/s-cleared" ] || fail "a prompt must write its conversation down"
+[ -z "$(ls -A "$tmp/hookhome/.ai-sessions/restore-index" | grep -v '^s-cleared$')" ] || fail "writing a conversation down must leave nothing else behind"
 # Records that can no longer matter are taken away as a conversation
 # starts: tmux session gone, and neither record nor transcript written for
 # 30 days. A running session, a transcript still written, a record still
@@ -556,14 +556,14 @@ rm -rf "$tmp/hookhome"; busy; run_hook UserPromptSubmit '{"session_id":"s-cleare
 long_ago="$(date -r $(( $(date +%s) - 40 * 86400 )) +%Y%m%d%H%M 2>/dev/null || date -d @$(( $(date +%s) - 40 * 86400 )) +%Y%m%d%H%M)"
 rec() { mkdir -p "$tmp/hookhome/.ai-sessions/$1"; printf '1\t/w\t%s\n' "$3" >"$tmp/hookhome/.ai-sessions/$1/$2"; [ "$4" = old ] && touch -t "$long_ago" "$tmp/hookhome/.ai-sessions/$1/$2"; return 0; }
 rm -rf "$tmp/hookhome"
-rec conversations c-gone "gone one" old
-rec conversations c-running "still here" old
-rec conversations c-talking "gone two" old
-rec conversations c-young "gone three" new
+rec restore-index c-gone "gone one" old
+rec restore-index c-running "still here" old
+rec restore-index c-talking "gone two" old
+rec restore-index c-young "gone three" new
 rec sessions c-legacy "gone four" old
 mkdir -p "$tmp/hookhome/.claude/projects/-w"; : >"$tmp/hookhome/.claude/projects/-w/c-talking.jsonl"
 run_hook SessionStart '{"session_id":"s-new","source":"startup"}' >/dev/null || true
-left="$(ls "$tmp/hookhome/.ai-sessions/conversations" | tr '\n' '|')"
+left="$(ls "$tmp/hookhome/.ai-sessions/restore-index" | tr '\n' '|')"
 [ "$left" = "c-running|c-talking|c-young|s-new|" ] || fail "a conversation starting must forget only the records that can no longer matter (got '$left')"
 [ ! -e "$tmp/hookhome/.ai-sessions/sessions" ] || fail "the records' old folder must go once it is empty"
 rm -rf "$tmp/hookhome"
@@ -806,8 +806,8 @@ EOR
 chmod +x "$srv/bin/journalctl"
 stamp() { date -r "$1" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$1" +%Y%m%d%H%M.%S; }
 named() { # session-id created name folder transcript-written-seconds
-  mkdir -p "$srv/home/.ai-sessions/conversations"
-  printf '%s\t%s\t%s\n' "$2" "$4" "$3" >"$srv/home/.ai-sessions/conversations/$1"
+  mkdir -p "$srv/home/.ai-sessions/restore-index"
+  printf '%s\t%s\t%s\n' "$2" "$4" "$3" >"$srv/home/.ai-sessions/restore-index/$1"
   touch -t "$(stamp "$5")" "$srv/home/.claude/projects/-w/$1.jsonl"
 }
 named s-b 200 "bee" "$w" $((end - 20))
@@ -816,7 +816,7 @@ named s-quit 50 "quit" "$w" $((end - 7200))
 named s-run 60 "running" "$w" $((end - 5))
 named s-old 70 "bee" "$w" $((end - 30))
 named s-away 80 "away" "$srv/home/gone" $((end - 10))
-mkdir -p "$srv/home/.ai-sessions/sessions"; mv "$srv/home/.ai-sessions/conversations/s-a" "$srv/home/.ai-sessions/sessions/s-a"
+mkdir -p "$srv/home/.ai-sessions/sessions"; mv "$srv/home/.ai-sessions/restore-index/s-a" "$srv/home/.ai-sessions/sessions/s-a"
 rm -f "$tool/sessions/"*
 out="$(PATH="$srv/bin:$PATH" bash "$tool/scripts/restore-sessions" --yes --no-open 2>&1)" || fail "a restore after a shutdown must succeed (got '$out')"
 case "$out" in *"done: 2 of 2"*) ;; *) fail "a restore after a shutdown must bring back the conversations running as it came (got '$out')" ;; esac

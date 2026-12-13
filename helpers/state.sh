@@ -178,7 +178,7 @@ WAIT="$HOOK_START"'; s=waiting; '"$SET_STATE"'; exit 0'
 # no longer matter, see FORGET_OLD. Before the folder had this name it was
 # ~/.ai-sessions/sessions, which the restore still reads and FORGET_OLD
 # still clears, until it is empty and goes.
-NAMES_DIR_EXPR='$HOME/.ai-sessions/conversations'
+NAMES_DIR_EXPR='$HOME/.ai-sessions/restore-index'
 OLD_NAMES_DIR_EXPR='$HOME/.ai-sessions/sessions'
 
 # Writes the conversation in $i down under its session. Done as a
