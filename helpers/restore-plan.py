@@ -26,8 +26,9 @@
 # Claude takes its record away whenever it ends cleanly, and a shutdown —
 # not a crash or a power cut — ends every Claude cleanly: then there are
 # no records to read. For that, the hooks write each conversation down
-# under its tmux session, in ~/.ai-sessions/sessions/<session id>, and
-# never take it away; the ones that were running are the ones whose
+# under its tmux session, in ~/.ai-sessions/conversations/<session id>
+# (once ~/.ai-sessions/sessions, still read), and keep it while it can
+# matter; the ones that were running are the ones whose
 # transcripts were last written as the boot before this one came to its
 # end, since a Claude told to end writes its transcript a last time. The
 # journal says when that was. A conversation already brought back by a
@@ -44,7 +45,9 @@ import sys
 HOME = os.path.expanduser("~")
 RECORDS = os.path.join(HOME, ".claude", "sessions")
 PROJECTS = os.path.join(HOME, ".claude", "projects")
-NAMES = os.path.join(HOME, ".ai-sessions", "sessions")
+NAMES = os.path.join(HOME, ".ai-sessions", "conversations")
+# Where the records were kept before; read too, until it is gone.
+OLD_NAMES = os.path.join(HOME, ".ai-sessions", "sessions")
 
 # A transcript last written this many seconds or less before the boot
 # before this one ended was running as it ended. A shutdown gives the
@@ -146,15 +149,18 @@ def previous_boot_end():
 def written_down():
     """The conversations the hooks wrote down: (session id, tmux created
     seconds, folder, name)."""
-    found = []
-    for path in glob.glob(os.path.join(NAMES, "*")):
+    newest = {}
+    for path in glob.glob(os.path.join(OLD_NAMES, "*")) + glob.glob(os.path.join(NAMES, "*")):
         try:
+            when = os.path.getmtime(path)
             with open(path) as f:
                 created, folder, name = f.readline().rstrip("\n").split("\t", 2)
-            found.append((os.path.basename(path), int(created), folder, name))
+            sid = os.path.basename(path)
+            if sid not in newest or when > newest[sid][0]:
+                newest[sid] = (when, (sid, int(created), folder, name))
         except (OSError, ValueError):
             continue
-    return found
+    return [entry for _, entry in newest.values()]
 
 
 def running_at_shutdown(now_boot):

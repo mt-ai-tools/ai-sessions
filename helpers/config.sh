@@ -14,6 +14,10 @@ DEFAULT_REFRESH_SECONDS=30
 # otherwise. Short, since a session that asked for a port is waiting on it.
 DEFAULT_PORTS_REFRESH_SECONDS=5
 
+# How many days the server keeps the record of a conversation whose tmux
+# session has ended, unless the config says otherwise.
+DEFAULT_CONVERSATIONS_KEEP_DAYS=30
+
 # Loads the config into the caller's shell. Missing or incomplete, it says
 # where the sample is and fails: a tool that guessed a server would connect
 # somewhere you did not choose. Keys the config leaves out are empty, so a
@@ -35,5 +39,10 @@ load_config() {
   NUMBER_SESSIONS="${NUMBER_SESSIONS:-}"
   AUTO_RESTORE="${AUTO_RESTORE:-false}"
   SESSION_FILES="${SESSION_FILES:-}"
+  CONVERSATIONS_KEEP_DAYS="${CONVERSATIONS_KEEP_DAYS:-$DEFAULT_CONVERSATIONS_KEEP_DAYS}"
+  case "$CONVERSATIONS_KEEP_DAYS" in ''|*[!0-9]*|0)
+    echo "ai-sessions: CONVERSATIONS_KEEP_DAYS in $CONFIG_FILE must be a whole number of days, 1 or more — see $CONFIG_SAMPLE" >&2
+    return 1 ;;
+  esac
   PORTS_REFRESH_SECONDS="${PORTS_REFRESH_SECONDS:-$DEFAULT_PORTS_REFRESH_SECONDS}"
 }

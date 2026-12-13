@@ -172,10 +172,14 @@ WAIT="$HOOK_START"'; s=waiting; '"$SET_STATE"'; exit 0'
 # the folder it was started in, and its name. Claude's own records of what
 # it runs, which restore-sessions reads first, are taken away when Claude
 # ends cleanly — and a shutdown ends it cleanly — so after one, these are
-# all that still tie a conversation to its session. They are never taken
-# away: which of them were running when the server went down is for the
-# restore to tell, from when their transcripts were last written.
-NAMES_DIR_EXPR='$HOME/.ai-sessions/sessions'
+# all that still tie a conversation to its session. Which of them were
+# running when the server went down is for the restore to tell, from when
+# their transcripts were last written; one is taken away only when it can
+# no longer matter, see FORGET_OLD. Before the folder had this name it was
+# ~/.ai-sessions/sessions, which the restore still reads and FORGET_OLD
+# still clears, until it is empty and goes.
+NAMES_DIR_EXPR='$HOME/.ai-sessions/conversations'
+OLD_NAMES_DIR_EXPR='$HOME/.ai-sessions/sessions'
 
 # Writes the conversation in $i down under its session. Done as a
 # conversation starts — a new one, resumed, cleared into a new id — and as
@@ -194,9 +198,27 @@ PROMPT="$HOOK_START"'; '"$READ_INPUT"'
 '"$NOTE_NAME"'
 '"$WORK_BODY"
 
+# Takes away the records of conversations that can no longer matter, as
+# each conversation starts: its tmux session no longer runs, and neither
+# the record nor the conversation's transcript has been written for $1
+# days, the config's CONVERSATIONS_KEEP_DAYS. A session still running is
+# never forgotten however quiet, and nor is one whose Claude wrote its
+# transcript as the server went down, so a restore always finds what it
+# needs. The records' old folder goes once it is empty.
+forget_old() {
+  printf '%s' '{ for d in "'"$NAMES_DIR_EXPR"'" "'"$OLD_NAMES_DIR_EXPR"'"; do
+  [ -d "$d" ] || continue
+  find "$d" -maxdepth 1 -type f ! -name ".*" -mtime +'"$1"' | while IFS= read -r f; do
+    n="$(cut -f3 "$f")"; [ -n "$n" ] && tmux has-session -t "=$n" && continue
+    [ -n "$(find "$HOME/.claude/projects" -maxdepth 2 -name "${f##*/}.jsonl" -mtime -'"$1"' | head -n 1)" ] || rm -f "$f"
+  done
+done; rmdir "'"$OLD_NAMES_DIR_EXPR"'"; } >/dev/null 2>&1'
+}
+
 # A conversation starting is written down; one resumed is done until you
-# write, since its last turn ended before it was resumed. With the
-# config's SESSION_FILES, the session's files folder follows, see
+# write, since its last turn ended before it was resumed. Records that can
+# no longer matter are taken away, see forget_old. With the config's
+# SESSION_FILES, the session's files folder follows, see
 # session_files_note; the hook ends with exit 0 either way.
 STARTED_BODY="$HOOK_START"'; '"$READ_INPUT"'
 '"$NOTE_NAME"'
@@ -263,7 +285,7 @@ session_files_note() {
 # notice Claude gives after a minute of quiet is left out of the
 # notifications, so a finished turn stays done.
 claude_state_settings() {
-  local started="$STARTED_BODY"
+  local started="$STARTED_BODY"$'\n'"$(forget_old "$CONVERSATIONS_KEEP_DAYS")"
   [ -z "${SESSION_FILES:-}" ] || started+=$'\n'"$(session_files_note "$SESSION_FILES")"
   started+=$'\n''exit 0'
   printf '{"hooks":{%s,%s,%s,%s,%s,%s,%s,%s}}' \
